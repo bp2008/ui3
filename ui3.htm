@@ -128,7 +128,7 @@
 		function isUrlPathBad(b) { const c = /^[A-Za-z0-9=_-]+$/; try { const a = (new URL(b)).pathname.slice(1); return 20 < a.length && c.test(a) } catch (a) { return !1 } };
 	</script>
 	<script type="text/javascript">
-		var ui_version = "350";
+		var ui_version = "351";
 		var bi_version = "%%VERSION%%";
 		var appPath_raw = "%%VIRTDIR%%";
 		var local_bi_session = "%%SESSION%%";
@@ -493,6 +493,14 @@
 			</div>
 		</div>
 		<status-area></status-area>
+	</div>
+	<div id="layoutptz">
+		<div id="layoutptzScrollable">
+			<div id="layoutptzContent">
+				<!-- #ptzControlsBox is moved here when necessary -->
+				<div id="ptzNotSupportedNotice">Blue Iris can not move the view of recorded timeline video. Go to live or open a clip to use these controls.</div>
+			</div>
+		</div>
 	</div>
 	<div id="layoutbody">
 		<div id="camimg_wrapper"></div>

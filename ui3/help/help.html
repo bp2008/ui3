@@ -369,6 +369,20 @@
 						<p>UI3 offers several methods of controlling Pan-Tilt-Zoom (PTZ) cameras.  For correct behavior, each camera must have the appropriate PTZ control profile chosen in Blue Iris.  Not all cameras support all functions that are shown in the user interface.</p>
 						<h3>Standard PTZ Controls</h3>
 						<p>The primary method of PTZ input is via the PTZ button pad on the Live View tab, where buttons are available to pan, tilt, zoom, or adjust camera focus.  Mouse over each button for a description of what each button does.  The button at the center of the button pad is to "Stop" the camera, which is unnecessary in most cases but may be helpful if your camera is stuck in a moving state and the other buttons cannot stop it.</p>
+						<h3>Fisheye Cameras (Virtual PTZ)</h3>
+						<p>If a camera has a fisheye dewarping mode enabled in Blue Iris, such as "Virtual PTZ", the PTZ controls move the dewarped view instead of a physical camera.  This works with live video, and also with clips and alerts that you open in UI3.  Moving the view of a recording does not change the recording, and does not affect the live view.</p>
+						<p>When such a camera is open in the video player, the PTZ controls also appear on these tabs:</p>
+						<ul>
+							<li><b>Clips</b>: In a second sidebar next to the clip list, or above the clip list filters if UI3 is using its portrait layout.</li>
+							<li><b>Timeline</b>: In a sidebar, or below the timeline if UI3 is using its portrait layout.</li>
+						</ul>
+						<p>Limitations:</p>
+						<ul>
+							<li>Blue Iris can not move the view of recorded video that is played from the timeline.  The PTZ controls are disabled until you go to live or open a clip.</li>
+							<li>Some dewarping modes only support movement in some directions.  Cameras with dewarping disabled, or in the "hemispheric" mode, do not have a movable view.</li>
+							<li>Focus controls are not available while viewing a recording.</li>
+							<li>Your user account must have permission to use PTZ controls.  Without it, recordings from fisheye cameras are shown without dewarping.</li>
+						</ul>
 						<h3>Virtual Joystick</h3>
 						<p>On devices where the primary pointing device is a touchscreen, such as phones and tablets, the button pad is replaced by a virtual analog stick.  Drag the stick in any direction to pan and tilt the camera, and release it to stop.  Buttons for Zoom Out, Zoom In, Focus Near, Focus Far, and Stop are located below the stick.</p>
 						<p>The "PTZ Controls" option in UI Settings &gt; PTZ determines which interface is shown.  The default, "Automatic", chooses based on the primary pointing device reported by your browser, evaluated once each time UI3 loads.  Choose "Classic" or "Virtual Joystick" to override the automatic choice.</p>
@@ -380,6 +394,7 @@
 						<h4>Set Preset</h4>
 						<p>Long-press (click and hold) a button to set the preset to the camera's current position.  You will be prompted to enter a name for the preset, and given the option to cancel the "Set" operation.  If you proceed, the camera will be instructed to save the preset, and Blue Iris save a snapshot of the current view to show within the preset button.</p>
 						<p>If long-press doesn't work, you can access the "Set" functionality by right clicking each preset button to open a context menu.</p>
+						<p>If you set a preset while viewing a recording from a fisheye camera, the current view of the recording is saved.  Presets are shared between recordings and live video, and the snapshot is always from live video.</p>
 						<h4>Mouseover</h4>
 						<p>Mousing over any preset button will show the name assigned to the preset, along with the saved snapshot.</p>
 						<h3>3D Positioning</h3>
@@ -391,6 +406,7 @@
 						<p class="bg-info padded-info"><b>3D Positioning Compatibility</b><br /><br />If you know that your camera supports 3D positioning in its web interface, but you can't make it work in Blue Iris or in UI3, try selecting a different PTZ control profile for the camera in Blue Iris.  Blue Iris has multiple choices of PTZ protocol for some popular camera manufacturers, such as Dahua.<br /><br />As of Blue Iris 5.5.6.18, 3D positioning with zoom capability is supported with the "Dahua New V4" PTZ profile.  Other PTZ profiles may offer limited or no support for 3D positioning.<br /><br />3D Positioning support may change with Blue Iris updates and with camera firmware updates.<br /><br />If none of the relevant PTZ profiles enable 3D Positioning with your camera, but you know your camera is capable of 3D positioning, Blue Iris Support may be able to help (requires an active support plan).</p>
 						<h3>Hotkeys</h3>
 						<p>Hotkeys exist for most PTZ functions, and hotkeys work even if you are not on the Live View tab.  With a default hotkey configuration, try the arrow keys to pan and tilt, <code>+</code> and <code>-</code> keys on the number bar to zoom, and <code>[</code> and <code>]</code> keys to adjust focus.  The number keys 0-9 on the number bar are bound to goto PTZ presets.  Holding the CTRL key will temporarily activate "3D Positioning" mode (see "3D Positioning" section above).</p>
+						<p>While you are viewing a clip or alert from a fisheye camera, PTZ hotkeys move the view of the recording.  If a key is bound to both a PTZ function and another function, the other function is used.  For example, with a default hotkey configuration the arrow keys continue to navigate between clips and skip through the video, while <code>+</code>, <code>-</code>, and the number keys control the view.</p>
 					</div><!--/.tab-pane -->
 					<div class="tab-pane" id="recordings" role="tabpanel" aria-labelledby="nav-recordings">
 						<h1>Recordings</h1>

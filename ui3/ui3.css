@@ -350,7 +350,7 @@ body
 	color: var(--text-color);
 }
 
-body, #layouttop, #layoutleft, #layoutbody, #layoutbottom, .unselectable
+body, #layouttop, #layoutleft, #layoutptz, #layoutbody, #layoutbottom, .unselectable
 {
 	-webkit-touch-callout: none;
 	-webkit-user-select: none;
@@ -599,6 +599,184 @@ body, #layouttop, #layoutleft, #layoutbody, #layoutbottom, .unselectable
 	text-align: center;
 	vertical-align: middle;
 	overflow: hidden;
+}
+
+/* PTZ controls panel for the Clips and Timeline tabs.  Sized and positioned by resized() */
+#layoutptz
+{
+	display: none;
+	box-sizing: content-box;
+	position: absolute;
+	overflow: hidden;
+	background-color: var(--panel-bg-color);
+}
+
+	#layoutptz.visible
+	{
+		display: block;
+	}
+
+/* CustomScroll makes #layoutptzScrollable wider than #layoutptz, so #layoutptzContent needs its own size. */
+#layoutptz,
+#layoutptzContent
+{
+	width: 256px;
+}
+
+.sizeMedium #layoutptz,
+.sizeMedium #layoutptzContent
+{
+	width: 196px;
+}
+
+.sizeSmall #layoutptz,
+.sizeSmall #layoutptzContent
+{
+	width: 146px;
+}
+
+.landscape #layoutptz.ptzCollapsed,
+.landscape .ptzCollapsed #layoutptzContent
+{
+	width: 72px;
+}
+
+.landscape.sizeMedium #layoutptz.ptzCollapsed,
+.landscape.sizeMedium .ptzCollapsed #layoutptzContent
+{
+	width: 60px;
+}
+
+.landscape.sizeSmall #layoutptz.ptzCollapsed,
+.landscape.sizeSmall .ptzCollapsed #layoutptzContent
+{
+	width: 48px;
+}
+
+.landscape #layoutptz.ptzCollapsed .leftBarBox
+{
+	padding-left: 6px;
+	padding-right: 0px;
+}
+
+.landscape:not(.tabTimeline) #layoutptz
+{
+	border-left: 1px solid #383E47;
+}
+
+.landscape.sideBarRight:not(.tabTimeline) #layoutptz
+{
+	border-left: none;
+	border-right: 1px solid #383E47;
+}
+
+.portrait #layoutptz,
+.portrait #layoutptzContent
+{
+	width: 100vw;
+}
+
+.portrait #layoutptz
+{
+	border-top: 1px solid #383E47;
+}
+
+#layoutptzScrollable
+{
+	box-sizing: border-box;
+	width: 100%;
+	height: 100%;
+}
+
+#layoutptzContent
+{
+	box-sizing: border-box;
+	padding-top: 22px;
+}
+
+.sizeMedium #layoutptzContent
+{
+	padding-top: 14px;
+}
+
+.sizeSmall #layoutptzContent
+{
+	padding-top: 7px;
+}
+
+.portrait #layoutptzContent
+{
+	padding-top: 7px;
+	column-count: 2;
+	column-width: 256px;
+}
+
+.portrait.sizeMedium #layoutptzContent
+{
+	column-width: 196px;
+}
+
+.portrait.sizeSmall #layoutptzContent
+{
+	column-width: 146px;
+}
+
+.portrait #layoutptzContent #ptzControlsBox,
+#layoutLeftRecordingsControls.withPtzControls #ptzControlsBox
+{
+	box-sizing: border-box;
+	width: 256px;
+	max-width: 100%;
+	margin: 0px auto;
+}
+
+.portrait.sizeMedium #layoutptzContent #ptzControlsBox,
+.sizeMedium #layoutLeftRecordingsControls.withPtzControls #ptzControlsBox
+{
+	width: 196px;
+}
+
+.portrait.sizeSmall #layoutptzContent #ptzControlsBox,
+.sizeSmall #layoutLeftRecordingsControls.withPtzControls #ptzControlsBox
+{
+	width: 146px;
+}
+
+#layoutLeftRecordingsControls.withPtzControls
+{
+	overflow-x: hidden;
+	overflow-y: auto;
+}
+
+#ptzNotSupportedNotice
+{
+	display: none;
+	padding: 0px 10px 10px 10px;
+	font-size: 14px;
+	text-align: center;
+}
+
+.sizeSmall #ptzNotSupportedNotice
+{
+	padding: 0px 7px 5px 8px;
+	font-size: 12px;
+}
+
+.tabTimeline #ptzNotSupportedNotice
+{
+	display: block;
+	visibility: hidden; /* Space is reserved so the layout does not change when the notice appears. */
+	column-span: all;
+}
+
+.tabTimeline #layoutptz.ptzNotSupported #ptzNotSupportedNotice
+{
+	visibility: visible;
+}
+
+.tabTimeline #layoutptz.ptzCollapsed #ptzNotSupportedNotice
+{
+	display: none;
 }
 
 .sizeMedium #layoutleft, .sizeMedium #systemnamewrapper, .sizeMedium .topbar_tab, .sizeMedium .clipExportPanel

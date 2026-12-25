@@ -762,6 +762,7 @@ var genericQualityHelper = null;
 var streamingProfileUI = null;
 var relativePTZ = null;
 var ptzButtons = null;
+var ptzPanel = null;
 var gamepadPtzController = null;
 var playbackHeader = null;
 var exportControls = null;
@@ -4390,12 +4391,20 @@ $(function ()
 
 	ptzButtons = new PtzButtons();
 
+	ptzPanel = new PtzPanel();
+
 	gamepadPtzController = new GamepadPtzController();
 
 	if (!any_h264_playback_supported)
 		loadingHelper.SetLoadedStatus("h264"); // We aren't going to load the player, so clear the loading step.
 
 	$("#layoutleftLiveScrollable").CustomScroll(
+		{
+			changeMarginRightToScrollBarWidth: false
+			, trackClass: 'layoutleft-track'
+			, handleClass: 'layoutleft-track-handle'
+		});
+	$("#layoutptzScrollable").CustomScroll(
 		{
 			changeMarginRightToScrollBarWidth: false
 			, trackClass: 'layoutleft-track'
@@ -4634,7 +4643,7 @@ $(function ()
 	OnChange_ui3_clipPreview_navigation_buttons_enabled();
 
 	// This makes it impossible to text-select or drag certain UI elements.
-	makeUnselectable($("#layouttop, #layoutleft, #layoutdivider, #layoutbody"));
+	makeUnselectable($("#layouttop, #layoutleft, #layoutptz, #layoutdivider, #layoutbody"));
 
 	sessionManager.Initialize();
 
@@ -4710,7 +4719,7 @@ function SetupCollapsibleTriggers()
 						settings.setItem("ui3_collapsible_" + collapsibleid, vis ? "1" : "0");
 					if ($ele.hasClass("serverStatusLabel"))
 						statusAreaApi.updateLayoutClasses();
-					if ($ele.hasClass("serverStatusLabel") || $ele.attr("id") == "recordingsFilterByHeading")
+					if ($ele.hasClass("serverStatusLabel") || $ele.attr("id") == "recordingsFilterByHeading" || collapsibleid === "ptz")
 						resized();
 				}
 			});
@@ -4933,6 +4942,9 @@ function resized()
 	// Adjust UI style presets based on window size
 	uiSizeHelper.SetMostAppropriateSize(windowW, windowH);
 
+	// Move the PTZ controls to where they are needed
+	ptzPanel.BeginLayout(portrait);
+
 	// Learn some sizes
 	var layouttop = $("#layouttop");
 	var layoutsidebar = $("#layoutleft");
@@ -4957,6 +4969,14 @@ function resized()
 	var botH = botVis ? layoutbottom.height() : 0;
 	var sidebarH = sidebarVis ? (windowH - topH) : 0;
 	var sidebarW = sidebarVis ? layoutsidebar.width() : 0;
+	if (sidebarVis)
+	{
+		// Size statusArea before measuring its height.  This is skipped while the sidebar is hidden, because the status area would be arranged to fit a width of 0 and have the wrong height when it is shown again.
+		var statusArea_margins = statusArea.outerWidth(true) - statusArea.width();
+		statusArea.css("width", (sidebarW - statusArea_margins) + "px");
+		if (portrait)
+			statusAreaApi.updatePortraitColumns(sidebarW - statusArea_margins);
+	}
 	var statusH = statusAreaVis ? statusArea.outerHeight(true) : 0;
 	// layouttop is sized with flexbox since UI3-269
 
@@ -5017,6 +5037,8 @@ function resized()
 			var topDateH = $("#clipListTopDate").outerHeight(true);
 			$("#clipsbodyWrapper").css("height", (sidebarH - statusH - dragBarH - topDateH) + "px");
 			$("#clipsbodyWrapper").css("top", topDateH + "px");
+			if (ptzPanel.IsInRecordingsControls())
+				llrControls.css("height", (sidebarH - statusH - dragBarH) + "px"); // This column can now be taller than the space available, so it needs to be scrollable.
 			uiSizeHelper.setDynCSS(".portrait .cliptile, .portrait .datetile { width: " + ((windowW / 2) - 30) + "px }\n"
 				+ ".sizeMedium.portrait .cliptile, .sizeMedium.portrait .datetile { width: " + ((windowW / 2) - 15) + "px }\n"
 				+ ".sizeSmall.portrait .cliptile, .sizeSmall.portrait .datetile { width: " + ((windowW / 2) - 14) + "px }");
@@ -5029,11 +5051,6 @@ function resized()
 		$("#layoutleftExportScrollableWrapper").css("height", sidebarH - statusH - dragBarH + "px");
 	}
 
-	var statusArea_margins = statusArea.outerWidth(true) - statusArea.width();
-	statusArea.css("width", (sidebarW - statusArea_margins) + "px");
-	if (portrait)
-		statusAreaApi.updatePortraitColumns(sidebarW - statusArea_margins);
-
 	// Size layoutbody
 	var bodyL = (portrait || sideBarRight || currentPrimaryTab == "timeline") ? 0 : sidebarW;
 	var bodyT = topH;
@@ -5043,6 +5060,30 @@ function resized()
 		bodyH -= sidebarH;
 	else if (currentPrimaryTab != "timeline")
 		bodyW -= sidebarW;
+
+	// Size layoutptz, which takes space from layoutbody
+	var ptzPanelH = 0;
+	if (ptzPanel.IsVisible())
+	{
+		if (portrait)
+		{
+			// Full-width panel between layoutbottom (the timeline) and the status area.
+			ptzPanelH = ptzPanel.SetHeightToFitContent(Math.floor(bodyH / 2));
+			ptzPanel.SetPosition(0, sidebarT - ptzPanelH);
+			bodyH -= ptzPanelH;
+		}
+		else
+		{
+			// Sidebar between the main sidebar and layoutbody.
+			var ptzPanelW = ptzPanel.GetWidth();
+			ptzPanel.SetHeight(bodyH);
+			bodyW -= ptzPanelW;
+			ptzPanel.SetPosition(sideBarRight ? bodyL + bodyW : bodyL, bodyT);
+			if (!sideBarRight)
+				bodyL += ptzPanelW;
+		}
+	}
+
 	layoutbody.css("top", bodyT + "px");
 	layoutbody.css("left", bodyL + "px");
 	layoutbody.css("width", bodyW + "px");
@@ -5081,7 +5122,7 @@ function resized()
 		el_layoutbottom.savedBounds.w = windowW;
 		layoutbottom.css("left", "0px");
 		el_layoutbottom.savedBounds.x = 0;
-		layoutbottom.css("bottom", windowH - sidebarT + "px");
+		layoutbottom.css("bottom", sidebarH + ptzPanelH + "px"); // sidebarH is 0 if the sidebar is hidden (e.g. maximized)
 	}
 	else
 	{
@@ -5266,6 +5307,120 @@ function HandleSidebarVisibilityChange()
 		$("#statusArea").removeClass('disabledBySetting');
 	else
 		$("#statusArea").addClass('disabledBySetting');
+}
+///////////////////////////////////////////////////////////////
+// PTZ Panel for Clips and Timeline tabs //////////////////////
+///////////////////////////////////////////////////////////////
+/**
+ * The PTZ controls normally belong to the sidebar of the Live tab.  This object moves them to a location where they can be used on the Clips and Timeline tabs while viewing a fisheye camera that has virtual PTZ functions.
+ * There is only one set of PTZ controls in the page, and all PTZ code holds references to it, so the element is moved between containers instead of being duplicated.
+ * The actual positioning and sizing of the panel is done by resized().
+ */
+function PtzPanel()
+{
+	var self = this;
+	var Placement = {
+		LiveSidebar: 0 // The original location of the PTZ controls (visible only on the Live tab).
+		, Panel: 1 // #layoutptz: a sidebar if using landscape layout, or a horizontal panel if using portrait layout.
+		, RecordingsControls: 2 // Above the clip list filters (Clips tab in portrait layout).
+	};
+	var placement = Placement.LiveSidebar;
+	var $ptzControlsBox = $("#ptzControlsBox");
+	var $heading = $ptzControlsBox.children(".collapsibleTrigger");
+	var $panel = $("#layoutptz");
+	var $content = $("#layoutptzContent");
+	var $recordingsControls = $("#layoutLeftRecordingsControls");
+
+	BI_CustomEvent.AddListener("CameraListLoaded", function () { self.Update(); });
+
+	/** Returns true if the current video is one that requires PTZ controls to be shown on the Clips and Timeline tabs. */
+	var IsVirtualPtzVideo = function ()
+	{
+		var loading = videoPlayer.Loading();
+		return loading.image.isVirtualPtzRecording()
+			|| ((loading.image.isLive || loading.image.isTimeline()) && IsVirtualPtzCamera(loading.cam));
+	}
+	var GetDesiredPlacement = function (portrait)
+	{
+		if (currentPrimaryTab === "live"
+			|| settings.ui3_is_maximized === "1"
+			|| (currentPrimaryTab === "clips" && settings.ui3_sidebar_visible_on_clips === "0")
+			|| !videoPlayer || !sessionManager
+			|| !sessionManager.HasPermission_Ptz()
+			|| !GetUi3FeatureEnabled("ptzControls")
+			|| !IsVirtualPtzVideo())
+			return Placement.LiveSidebar;
+		return currentPrimaryTab === "clips" && portrait ? Placement.RecordingsControls : Placement.Panel;
+	}
+	/** Call when something happens that could affect whether the PTZ controls should be shown.  Does nothing if the layout does not need to change. */
+	this.Update = function ()
+	{
+		if (!ui3_loading_ended)
+			return; // The layout has not been initialized yet.
+		UpdateNotice();
+		if (placement !== GetDesiredPlacement(uiSizeHelper.UsePortraitLayout($(window).width(), $(window).height())))
+			resized();
+	}
+	var UpdateNotice = function ()
+	{
+		// The notice occupies space in the layout even while it is invisible, so that it does not cause the timeline to move while the user is dragging it.
+		$panel.toggleClass("ptzNotSupported", !!videoPlayer && videoPlayer.Loading().image.isTimeline());
+	}
+	/** Moves the PTZ controls to the appropriate container.  To be called only by resized(), before it measures anything. */
+	this.BeginLayout = function (portrait)
+	{
+		var newPlacement = GetDesiredPlacement(portrait);
+		if (newPlacement !== placement)
+		{
+			placement = newPlacement;
+			bigThumbHelper.Hide();
+			$ptzControlsBox.css({ width: "", margin: "" }); // Remove styles assigned by resized() for the Live tab.
+			if (placement === Placement.Panel)
+				$content.prepend($ptzControlsBox);
+			else if (placement === Placement.RecordingsControls)
+				$recordingsControls.prepend($ptzControlsBox);
+			else
+				$("#layoutleftLiveContent").prepend($ptzControlsBox);
+			$panel.toggleClass("visible", placement === Placement.Panel);
+			$recordingsControls.toggleClass("withPtzControls", placement === Placement.RecordingsControls);
+		}
+		$panel.toggleClass("ptzCollapsed", $heading.hasClass("collapsed"));
+		$recordingsControls.css("height", "");
+		UpdateNotice();
+	}
+	/** Returns true if the PTZ controls are currently in their own panel. */
+	this.IsVisible = function ()
+	{
+		return placement === Placement.Panel;
+	}
+	/** Returns true if the PTZ controls are currently above the clip list filters. */
+	this.IsInRecordingsControls = function ()
+	{
+		return placement === Placement.RecordingsControls;
+	}
+	this.GetWidth = function ()
+	{
+		return $panel.outerWidth();
+	}
+	this.SetHeight = function (height)
+	{
+		$panel.css("height", height + "px");
+	}
+	/**
+	 * Makes the panel tall enough to show all of its content if that is allowed by the maximum height.  Otherwise, the content can be scrolled.
+	 * @param {Number} maxHeight Maximum height in pixels.
+	 * @returns {Number} The new height of the panel.
+	 */
+	this.SetHeightToFitContent = function (maxHeight)
+	{
+		var height = Math.max(0, Math.min(maxHeight, Math.ceil($content.outerHeight(true)) + ($panel.outerHeight() - $panel.height())));
+		self.SetHeight(height);
+		return height;
+	}
+	this.SetPosition = function (left, top)
+	{
+		$panel.css({ left: left + "px", top: top + "px" });
+	}
 }
 ///////////////////////////////////////////////////////////////
 // Portrait Layout Sidebar Resize Bar /////////////////////////
@@ -7251,6 +7406,12 @@ function PtzButtons()
 		$ptzGraphicWrapper.get(0).savedBounds = { x: o ? o.left : 0, y: o ? o.top : 0, w: $ptzGraphicWrapper.width(), h: $ptzGraphicWrapper.height() };
 	}
 	BI_CustomEvent.AddListener("afterResize", UpdateSavedBounds);
+	document.addEventListener("scroll", function (e)
+	{
+		// The PTZ controls may be inside a scrollable container.
+		if (e.target !== document && e.target.contains && e.target.contains($ptzGraphicWrapper.get(0)))
+			UpdateSavedBounds();
+	}, true);
 	// PTZ button input events //
 
 	// onHoverEnter called whenever a mouse pointer begins hovering over any button.
@@ -7373,6 +7534,8 @@ function PtzButtons()
 	});
 	$ptzHome.on('click', function ()
 	{
+		if (!ptzControlsEnabled)
+			return;
 		self.vue().enqueuePtzAction(videoPlayer.Loading().image.id, ptzCmds["PTZhome"]);
 	});
 	var GetHoveredPTZButton = function (x, y)
@@ -7408,8 +7571,12 @@ function PtzButtons()
 	this.UpdatePtzControlDisplayState = function (loadThumbsOverride)
 	{
 		var featureEnabled = GetUi3FeatureEnabled("ptzControls");
+		var image = videoPlayer.Loading().image;
 		LoadPtzPresetThumbs(loadThumbsOverride);
-		if (videoPlayer.Loading().image.ptz)
+		self.vue().currentCamIsVirtualPtz = image.isVirtualPtzRecording() || IsVirtualPtzCamera(videoPlayer.Loading().cam);
+		if (self.vue().isMotorRunning && (!image.isLive || self.IsSteeringRecording()))
+			self.vue().ptzChangeRespond(); // A recording is involved, so the motor should be stopped before the next video is opened.  Afterward, Blue Iris may direct the stop command to the wrong video.
+		if (image.canPtz())
 			ptzControlsEnabled = featureEnabled;
 		else
 		{
@@ -7421,13 +7588,14 @@ function PtzButtons()
 			$ptzControlsContainers.removeAttr("title");
 			$ptzPresets.removeClass("disabled");
 			$ptzButtons.removeClass("disabled");
-			$ptzExtraDropdowns.removeClass("disabled");
+			$ptzExtraDropdowns.toggleClass("disabled", !image.isLive); // These change the state of the physical camera.
 			$ptzHome.removeClass("disabled");
 			setColor($ptzBackgroundGraphics, $ptzBackgroundGraphics.get(0).defaultColor);
 		}
 		else
 		{
-			$ptzControlsContainers.attr("title", featureEnabled ? "PTZ not available for current camera" : "PTZ disabled by user preference");
+			$ptzControlsContainers.attr("title", !featureEnabled ? "PTZ disabled by user preference"
+				: (image.ptz && image.isTimeline() ? "PTZ not available for recorded timeline video" : "PTZ not available for current camera"));
 			$ptzPresets.addClass("disabled");
 			$ptzButtons.addClass("disabled");
 			$ptzExtraDropdowns.addClass("disabled");
@@ -7449,6 +7617,7 @@ function PtzButtons()
 			$ptzRelativeToggle.attr("disabled", "disabled");
 			$ptzRelativeToggle.attr('title', "3D Positioning is not available from the current camera.\n\nAs of Blue Iris 5.5.6.19, the only PTZ protocol that fully supports 3D positioning is \"Dahua New V4\".");
 		}
+		ptzPanel.Update();
 	}
 	this.isEnabledNow = function ()
 	{
@@ -7457,12 +7626,14 @@ function PtzButtons()
 	this.setEnabled = function (enabled)
 	{
 		self.UpdatePtzControlDisplayState(true);
+		videoPlayer.RefreshRecordingWarpMode();
 	}
 	this.PresetSet = function (presetNumStr)
 	{
 		if (!ptzControlsEnabled)
 			return;
-		if (!videoPlayer.Loading().image.ptz)
+		var target = self.GetPtzTarget();
+		if (!target)
 			return;
 		if (!sessionManager.HasPermission_PtzPresetSet())
 		{
@@ -7476,7 +7647,7 @@ function PtzButtons()
 		$question.append($descInput);
 		AskYesNo($question, function ()
 		{
-			PTZ_set_preset(presetNum, $descInput.val());
+			PTZ_set_preset(target, presetNum, $descInput.val());
 		}, null, toaster.Error, "Set Preset " + presetNum, "Cancel", videoPlayer.Loading().cam.optionDisplay);
 	}
 	// Enable preset buttons //
@@ -7529,7 +7700,8 @@ function PtzButtons()
 		if (loading.ptz && GetUi3FeatureEnabled("ptzControls"))
 		{
 			ptzPresetThumbLoader.NotifyPtzCameraSelected(loading.id);
-			LoadPTZPresetDescriptions(loading.id);
+			if (loading.isLive || videoPlayer.Loading().cam.ptz)
+				LoadPTZPresetDescriptions(loading.id);
 		}
 		else
 		{
@@ -7543,7 +7715,7 @@ function PtzButtons()
 	{
 		if (!ptzControlsEnabled)
 			return;
-		if (!videoPlayer.Loading().image.ptz)
+		if (!videoPlayer.Loading().image.canPtz())
 		{
 			toaster.Error("Current camera is not PTZ");
 			return;
@@ -7564,31 +7736,47 @@ function PtzButtons()
 		z = Clamp(z, -1, 1);
 		self.vue().enqueuePtzAction(camData.optionValue, 4, { xperc: x, yperc: y, zperc: z }, onSuccess, onFail);
 	}
-	var PTZ_set_preset = function (presetNumber, description)
+	/**
+	 * Saves the current position as a preset.
+	 * If a recording is open, Blue Iris saves the position of the recording's view.  Presets are shared with live video, and the preset image that Blue Iris saves is always from live video.
+	 * @param {Object} target Object from GetPtzTarget(), acquired when the user chose to set the preset.
+	 * @param {Number} presetNumber Preset number.
+	 * @param {String} description Preset description.
+	 */
+	var PTZ_set_preset = function (target, presetNumber, description)
 	{
-		if (!ptzControlsEnabled)
-			return;
-		if (!videoPlayer.Loading().image.ptz)
+		if (!ptzControlsEnabled || !IsCurrentPtzTarget(target))
 		{
-			toaster.Error("Current camera is not PTZ");
+			// Different video was opened while the user was entering the description (e.g. by autoplay).
+			toaster.Error("Preset " + presetNumber + " was not set because a different video was opened.");
 			return;
 		}
-		var cameraId = videoPlayer.Loading().image.id;
+		var cameraId = target.cameraId;
 		if (description == null || description == "")
 			description = "Preset " + presetNumber;
+		var onSuccess = function ()
+		{
+			RememberPresetDescription(cameraId, presetNumber, description);
+			toaster.Success("Preset " + presetNumber + " set successfully.");
+			UpdatePresetImage(cameraId, presetNumber);
+		};
+		var onFail = function ()
+		{
+			toaster.Error("Unable to save preset");
+		};
+		if (target.recording)
+		{
+			self.vue().enqueuePtzAction(cameraId, 100 + presetNumber, { description: description }, onSuccess, onFail);
+			return;
+		}
 		var args = { cmd: "ptz", camera: cameraId, button: (100 + presetNumber), description: description };
 		ExecJSON(args, function (response)
 		{
-			if (response && typeof response.result != "undefined" && response.result == "success")
-			{
-				RememberPresetDescription(cameraId, presetNumber, description);
-				toaster.Success("Preset " + presetNumber + " set successfully.");
-				UpdatePresetImage(cameraId, presetNumber);
-			}
-		}, function ()
-		{
-			toaster.Error("Unable to save preset");
-		});
+			if (response && response.result === "success")
+				onSuccess();
+			else
+				onFail();
+		}, onFail);
 	}
 	var UpdatePresetImage = function (cameraId, presetNumber)
 	{
@@ -7686,12 +7874,205 @@ function PtzButtons()
 			currentPtzData.presetMap[presetNum] = MakePresetObj(presetNum, description);
 		}
 	}
+	// PTZ Targets //
+	/**
+	 * Returns an object describing the video that PTZ commands should be applied to, or null if the current video can't be controlled.
+	 * { key, cameraId, recording }
+	 * [key] uniquely identifies the target.
+	 * [recording] is null for live video, otherwise it is an object describing the recording.
+	 */
+	this.GetPtzTarget = function ()
+	{
+		var image = videoPlayer.Loading().image;
+		if (!image.canPtz())
+			return null;
+		if (image.isLive)
+			return { key: "live:" + image.id, cameraId: image.id, recording: null };
+		return {
+			key: "recording:" + image.uniqueId
+			, cameraId: image.id
+			, recording: { path: image.path, uniqueId: image.uniqueId, warpArg: image.getWarpArg() }
+		};
+	}
+	var IsCurrentPtzTarget = function (target)
+	{
+		var current = self.GetPtzTarget();
+		return !!(current && current.key === target.key);
+	}
+	/**
+	 * Returns true if a PTZ motor is currently active in a recording from a fisheye camera.
+	 */
+	this.IsSteeringRecording = function ()
+	{
+		var vue = self.vue();
+		return !!(vue && vue.isMotorRunning && vue.unsafe_currentPtzTarget.recording);
+	}
+	/**
+	 * If the given clip or alert is from the same file as a recording that is currently open with PTZ controls enabled, returns the URL argument that must be used when loading preview frames.  Otherwise returns empty string.
+	 * @param {ClipData} clipData The clip or alert to be previewed.
+	 */
+	this.GetWarpArgForClipPreview = function (clipData)
+	{
+		var image = videoPlayer.Loading().image;
+		if (!image.isVirtualPtzRecording())
+			return "";
+		var currentClip = clipLoader.GetClipFromId(image.uniqueId);
+		return currentClip && currentClip.clipId === clipData.clipId ? image.getWarpArg() : "";
+	}
+	// PTZ Actions for Recordings //
+	/*
+	 * Blue Iris 6.1.9.4 introduced the ability to steer recordings from a fisheye camera using the same "ptz" JSON command that is used for live video.
+	 * The command does not include any identifier for the recording.  Blue Iris applies the command to whichever video of that camera was most recently requested by this session.
+	 * That could be a different clip which was only opened to show a preview in the clip list, in which case the command claims to be successful but the user sees nothing happen.
+	 * Therefore we must request a (tiny) frame from the correct recording before each command.
+	 */
+	var BindPtzToRecording = function (target, callback)
+	{
+		var url = currentServer.remoteBaseURL + "file/clips/" + target.recording.path
+			+ "?time=" + videoPlayer.GetClipPlaybackPositionMs()
+			+ "&w=64&q=10&decode=-1" + target.recording.warpArg
+			+ "&nc=" + Date.now() + currentServer.GetAPISessionArg("&", true);
+		DownloadToDataUri(url).then(function (result)
+		{
+			if (result.dataUri.substr(0, 5) === "blob:")
+				URL.revokeObjectURL(result.dataUri);
+			callback();
+		}, function () { callback(); });
+	}
+	/**
+	 * Sends a PTZ command to a recording, retrying a few times if Blue Iris does not accept it.
+	 * @param {Object} target Object from GetPtzTarget().
+	 * @param {Object} args Arguments for the JSON command.
+	 * @param {Function} onComplete Called when finished, with arguments (Boolean success, String failureReasonHtml). If the target is no longer the current video, the command is not sent and there is no failure reason.
+	 * @param {Number} attempt Do not provide this argument.
+	 */
+	var SendRecordingPtzCommand = function (target, args, onComplete, attempt)
+	{
+		if (!attempt)
+			attempt = 1;
+		if (!IsCurrentPtzTarget(target))
+		{
+			onComplete(false, "");
+			return;
+		}
+		var handleFailure = function (reasonHtml)
+		{
+			if (attempt >= 3)
+				onComplete(false, reasonHtml);
+			else
+				setTimeout(function () { SendRecordingPtzCommand(target, args, onComplete, attempt + 1); }, 100);
+		};
+		BindPtzToRecording(target, function ()
+		{
+			if (!IsCurrentPtzTarget(target))
+			{
+				onComplete(false, "");
+				return;
+			}
+			ExecJSON(args, function (response)
+			{
+				if (response && response.result === "success")
+					onComplete(true, "");
+				else
+					handleFailure("Blue Iris did not accept the command.");
+			}, function (jqXHR)
+			{
+				handleFailure(jqXHR.ErrorMessageHtml);
+			});
+		});
+	}
+	var lastRecordingPtzErrorAt = -60000;
+	var ShowRecordingPtzError = function (reasonHtml)
+	{
+		if (!reasonHtml || performance.now() - lastRecordingPtzErrorAt < 5000)
+			return;
+		lastRecordingPtzErrorAt = performance.now();
+		toaster.Error("Unable to control the view of this recording. " + reasonHtml);
+	}
+	/**
+	 * While a recording is paused, the player does not receive any new video frames.  This object loads new frames so the user can see the effect of their PTZ commands.
+	 */
+	var pausedViewRefresher = new (function ()
+	{
+		var refreshing = false;
+		var settleFrames = 0; // Number of additional frames to load after the last PTZ command.
+		var lastActivityAt = -60000;
+
+		/** Call this after a PTZ command is applied to a recording. */
+		this.NotifyPtzActivity = function ()
+		{
+			lastActivityAt = performance.now();
+			Begin();
+		}
+		var Begin = function ()
+		{
+			settleFrames = 5;
+			if (!refreshing)
+				LoadNext(-1);
+		}
+		var IsPausedRecording = function ()
+		{
+			return videoPlayer.Loading().image.canPtz() && !videoPlayer.Loading().image.isLive
+				&& videoPlayer.Playback_IsPaused() && !playbackControls.IsSeekbarDragging() && !documentIsHidden();
+		}
+		/**
+		 * @param {Number} lastSizeBytes Size in bytes of the previous frame. Once the view stops moving, all frames are identical.
+		 */
+		var LoadNext = function (lastSizeBytes)
+		{
+			refreshing = IsPausedRecording();
+			if (!refreshing)
+				return;
+			var image = videoPlayer.Loading().image;
+			var uniqueId = image.uniqueId;
+			var timeMs = videoPlayer.GetClipPlaybackPositionMs();
+			var isMoving = self.vue().isMotorRunning;
+			var isFinal = !isMoving && settleFrames <= 0;
+			var sizeToRequest = imageRenderer.GetSizeToRequest(image, genericQualityHelper.GetCurrentProfile());
+			if (!isFinal)
+				sizeToRequest.ApplyBoundingBox(new ui3Rect(640, 640)); // A smaller image is loaded while the view is changing, for better responsiveness.
+			var url = RemoveUrlParameters(videoPlayer.GetLastSnapshotUrl(), "time", "w", "h", "q", "stream", "decode")
+				+ "&time=" + timeMs + "&w=" + sizeToRequest.w + "&h=" + sizeToRequest.h + "&q=" + (isFinal ? 75 : 50) + "&nc=" + Date.now();
+			var startTime = performance.now();
+			DownloadToDataUri(url).then(function (result)
+			{
+				var stillValid = IsPausedRecording() && videoPlayer.Loading().image.uniqueId === uniqueId && videoPlayer.GetClipPlaybackPositionMs() === timeMs;
+				if (stillValid)
+					jpegPreviewModule.RenderDataURI(startTime, uniqueId, result.dataUri, videoPlayer.lastFrameUtc);
+				else if (result.dataUri.substr(0, 5) === "blob:")
+					URL.revokeObjectURL(result.dataUri);
+				if (isFinal && settleFrames <= 0 && stillValid)
+				{
+					refreshing = false;
+					return;
+				}
+				if (!isMoving)
+				{
+					if (result.imageSizeBytes === lastSizeBytes)
+						settleFrames = 0;
+					else
+						settleFrames--;
+				}
+				LoadNext(result.imageSizeBytes);
+			}, function ()
+			{
+				refreshing = false;
+			});
+		}
+		BI_CustomEvent.AddListener("Playback_Pause", function ()
+		{
+			// The last video frame may have been produced before the view finished moving.
+			if (self.vue().isMotorRunning || performance.now() - lastActivityAt < 2000)
+				Begin();
+		});
+	})();
 	// PTZ Actions //
 	/**
 	 * Performs a safe PTZ action (one that will not leave things in a moving state regardless of whether it succeeds or fails).
 	 * The function provides no automatic retry in case of failure; use the onSuccess and onFail callback methods to handle the result either way.
+	 * [recordingTarget] should be an object from GetPtzTarget() if the action applies to a recording, otherwise null.
 	 */
-	var PTZ_async_noguarantee = function (cameraId, ptzCmd, extraArgs, onSuccess, onFail)
+	var PTZ_async_noguarantee = function (cameraId, ptzCmd, extraArgs, onSuccess, onFail, recordingTarget)
 	{
 		if (ptzActionPending)
 			throw new Error("PTZ_async_noguarantee called while another call was active.");
@@ -7699,6 +8080,31 @@ function PtzButtons()
 		if (extraArgs)
 			args = $.extend(args, extraArgs);
 		ptzActionPending = true;
+		if (recordingTarget)
+		{
+			SendRecordingPtzCommand(recordingTarget, args, function (success, reasonHtml)
+			{
+				ptzActionPending = false;
+				try
+				{
+					if (success)
+					{
+						pausedViewRefresher.NotifyPtzActivity();
+						if (typeof onSuccess === "function")
+							onSuccess();
+					}
+					else if (typeof onFail === "function")
+						onFail(reasonHtml);
+					else
+						ShowRecordingPtzError(reasonHtml);
+				}
+				finally
+				{
+					self.vue().ptzChangeRespond();
+				}
+			});
+			return;
+		}
 		ExecJSON(args, function (response)
 		{
 			ptzActionPending = false;
@@ -7750,27 +8156,53 @@ function PtzButtons()
 	}
 	/**
 	 * Performs an unsafe PTZ action (one that starts or stops a persistent PTZ movement state, and therefore must be carefully handled).
-	 * This function retries automatically until the command receives a "success" response.
+	 * For live video, this function retries automatically until the server responds to the command.
+	 * [target] is an object from GetPtzTarget().
 	 */
-	var PTZ_unsafe_async_guarantee = function (cameraId, ptzCmd, isStop, extraArgs)
+	var PTZ_unsafe_async_guarantee = function (target, ptzCmd, isStop, extraArgs)
 	{
 		if (ptzActionPending)
 			throw new Error("PTZ_unsafe_async_guarantee called while another call was active.");
-		var args = { cmd: "ptz", camera: cameraId, button: parseInt(ptzCmd), updown: isStop ? 0 : 1 };
+		var args = { cmd: "ptz", camera: target.cameraId, button: parseInt(ptzCmd), updown: isStop ? 0 : 1 };
 		if (extraArgs)
 			args = $.extend(args, extraArgs);
 		ptzActionPending = true;
-		ExecJSON(args, function (response)
+		var onComplete = function ()
 		{
 			ptzActionPending = false;
 			self.vue().ptzChangeRespond();
-		}, function ()
+		};
+		if (target.recording)
 		{
-			setTimeout(function ()
+			var onRecordingComplete = function (success, reasonHtml)
 			{
-				PTZ_unsafe_async_guarantee(cameraId, ptzCmd, isStop, extraArgs);
-			}, 100);
-		});
+				if (success)
+					pausedViewRefresher.NotifyPtzActivity();
+				else
+					ShowRecordingPtzError(reasonHtml);
+				onComplete();
+			};
+			if (isStop)
+			{
+				// The start command was already directed to the correct recording, so the stop command can be sent without delay.
+				var tryAgain = function () { SendRecordingPtzCommand(target, args, onRecordingComplete); };
+				ExecJSON(args, function (response)
+				{
+					if (response && response.result === "success")
+						onRecordingComplete(true, "");
+					else
+						tryAgain();
+				}, tryAgain);
+			}
+			else
+				SendRecordingPtzCommand(target, args, onRecordingComplete);
+			return;
+		}
+		var send = function ()
+		{
+			ExecJSON(args, onComplete, function () { setTimeout(send, 100); });
+		};
+		send();
 	}
 	/**
 	 * Performs an unsafe PTZ action (one that starts or stops a persistent PTZ movement state, and therefore must be carefully handled).
@@ -7844,10 +8276,11 @@ function PtzButtons()
 				oneTimeActionQueue: new Queue(),
 				allPtzStates: [],
 				unsafe_currentPtzCmd: null, // The button number which is currently activating or activated via the "unsafe"/"updown" method.  This will be "number" type or null.
-				unsafe_currentPtzCamId: "", // The camera ID upon which the unsafe_currentPtzCmd was applied. (if not falsy)
+				unsafe_currentPtzTarget: null, // The target (see GetPtzTarget) upon which the unsafe_currentPtzCmd was applied. (if not falsy)
 				pageExiting: false,
 				guiButtonBeingHovered: null,
-				currentCamIsPtz: false
+				currentPtzVideoKey: "", // Changes when it is necessary to reevaluate the PTZ state due to different video being opened.
+				currentCamIsVirtualPtz: false // True if the current camera is a fisheye camera with "PTZ" being emulated by Blue Iris.
 			};
 		},
 		created: function ()
@@ -7859,7 +8292,7 @@ function PtzButtons()
 			ptzButtonsVue = this;
 			BI_CustomEvent.AddListener("OpenVideo", function (loading)
 			{
-				ptzButtonsVue.currentCamIsPtz = loading.ptz;
+				ptzButtonsVue.currentPtzVideoKey = !loading.canPtz() ? "" : (loading.isLive ? "live" : ("recording:" + loading.uniqueId));
 			});
 			BI_CustomEvent.AddListener("VisibilityChanged", this.onVisibilityChanged);
 			BI_CustomEvent.AddListener("FinishedLoading", this.ptzChangeRespond);
@@ -7875,7 +8308,7 @@ function PtzButtons()
 			{
 				// Merge the hotkeyState, guiButtonState, joystickState, virtualJoystickState
 				var state = CreateBIPtzState();
-				var jsExp = IsExperimentalJoystickApiEnabled();
+				var jsExp = !this.currentCamIsVirtualPtz && IsExperimentalJoystickApiEnabled(); // Blue Iris does not support the joystick API for the virtual PTZ of a fisheye camera.
 				for (var key in state)
 				{
 					if (Object.prototype.hasOwnProperty.call(state, key))
@@ -7952,7 +8385,7 @@ function PtzButtons()
 			 */
 			isMotorRunning: function ()
 			{
-				return !!(typeof this.unsafe_currentPtzCmd === "number" && this.unsafe_currentPtzCamId);
+				return !!(typeof this.unsafe_currentPtzCmd === "number" && this.unsafe_currentPtzTarget);
 			},
 			previousCamera_pressed: function ()
 			{
@@ -7980,10 +8413,11 @@ function PtzButtons()
 					return;
 
 				var ptzCmd = this.ptzButtonId;
-				var loading = videoPlayer.Loading();
-				var ptzAvailable = loading.image.ptz && loading.image.isLive;
-				if (!ptzAvailable)
+				var target = self.GetPtzTarget();
+				if (!target)
 					ptzCmd = null; // This will cause any previously-active command to be stopped.
+				else if (target.recording && (ptzCmd === ptzCmds["PTZfocusLarge"] || ptzCmd === ptzCmds["PTZfocusSmall"]))
+					ptzCmd = null; // Focus is not applicable to recordings.
 				if (this.pageExiting)
 					ptzCmd = null;
 				if (this.oneTimeActionQueue.getLength())
@@ -7999,21 +8433,19 @@ function PtzButtons()
 						if (developerMode)
 							console.log("Stopping active PTZ action.", ptzSvgIds[this.unsafe_currentPtzCmd]);
 						// A PTZ action is currently active, so stop it.
-						PTZ_unsafe_async_guarantee(this.unsafe_currentPtzCamId, this.unsafe_currentPtzCmd, true, { stop: true });
-						this.unsafe_currentPtzCmd = null;
-						this.unsafe_currentPtzCamId = "";
+						this.stopMotor();
 					}
 					else
 					{
 						var ota = this.oneTimeActionQueue.dequeue();
 						if (ota)
-							PTZ_async_noguarantee(ota.cameraId, ota.buttonNumber, ota.extraArgs, ota.onSuccess, ota.onFail);
+							PTZ_async_noguarantee(ota.cameraId, ota.buttonNumber, ota.extraArgs, ota.onSuccess, ota.onFail, ota.recordingTarget);
 					}
 				}
 				else if (this.isMotorRunning)
 				{
 					// A PTZ action is currently active.
-					if (ptzCmd === this.unsafe_currentPtzCmd && loading.image.id === this.unsafe_currentPtzCamId)
+					if (ptzCmd === this.unsafe_currentPtzCmd && target.key === this.unsafe_currentPtzTarget.key)
 					{
 						// The active PTZ action is the one we want active.  Do not stop it.
 					}
@@ -8022,20 +8454,29 @@ function PtzButtons()
 						if (developerMode)
 							console.log("Stopping active PTZ action to begin another.", ptzSvgIds[this.unsafe_currentPtzCmd]);
 						// Stop the active action.
-						PTZ_unsafe_async_guarantee(this.unsafe_currentPtzCamId, this.unsafe_currentPtzCmd, true, { stop: true });
-						this.unsafe_currentPtzCmd = null;
-						this.unsafe_currentPtzCamId = "";
+						this.stopMotor();
 					}
 				}
-				else if (loading.image.ptz && loading.image.isLive)
+				else
 				{
 					if (developerMode)
 						console.log("Starting PTZ action.", ptzSvgIds[ptzCmd]);
 					// Start a PTZ action.
-					PTZ_unsafe_async_guarantee(loading.image.id, ptzCmd, false);
+					PTZ_unsafe_async_guarantee(target, ptzCmd, false);
 					this.unsafe_currentPtzCmd = ptzCmd;
-					this.unsafe_currentPtzCamId = loading.image.id;
+					this.unsafe_currentPtzTarget = target;
 				}
+			},
+			/**
+			 * Sends a stop command for the currently active PTZ motor.  For internal use by ptzChangeRespond.
+			 */
+			stopMotor: function ()
+			{
+				var target = this.unsafe_currentPtzTarget;
+				var ptzCmd = this.unsafe_currentPtzCmd;
+				this.unsafe_currentPtzCmd = null;
+				this.unsafe_currentPtzTarget = null;
+				PTZ_unsafe_async_guarantee(target, ptzCmd, true, { stop: true });
 			},
 			stopUnsafeActionsBeforeUnload: function (event)
 			{
@@ -8166,7 +8607,9 @@ function PtzButtons()
 			 */
 			enqueuePtzAction: function (cameraId, buttonNumber, extraArgs, onSuccess, onFail)
 			{
-				var ota = { cameraId: cameraId, buttonNumber: buttonNumber, extraArgs: extraArgs, onSuccess: onSuccess, onFail: onFail };
+				var target = self.GetPtzTarget();
+				var recordingTarget = target && target.recording && target.cameraId === cameraId ? target : null;
+				var ota = { cameraId: cameraId, buttonNumber: buttonNumber, extraArgs: extraArgs, onSuccess: onSuccess, onFail: onFail, recordingTarget: recordingTarget };
 				this.oneTimeActionQueue.enqueue(ota);
 				this.ptzChangeRespond();
 			}
@@ -8190,7 +8633,7 @@ function PtzButtons()
 			{
 				this.applySvgButtonColors();
 			},
-			currentCamIsPtz: function ()
+			currentPtzVideoKey: function ()
 			{
 				this.ptzChangeRespond();
 			},
@@ -8244,6 +8687,11 @@ function PtzButtons()
 	{
 		if (!IsExperimentalJoystickApiEnabled())
 			return;
+		if (ptzButtonsVue.currentCamIsVirtualPtz)
+		{
+			PTZ_Joystick_Input(0, 0, 0, 0); // Not supported by the current camera, but this ensures that the previous camera is stopped.
+			return;
+		}
 		var s = ptzButtonsVue.joystickState;
 		var X = s.left >= s.right ? -s.left : s.right;
 		var Y = s.up >= s.down ? -s.up : s.down;
@@ -9543,7 +9991,7 @@ function PTZ_Joystick_ProcessPendingInput()
 	if (isSendingJoystickCommand || !joystickPendingInput)
 		return;
 	var loading = videoPlayer.Loading();
-	var camId = (loading.image.ptz && loading.image.isLive) ? loading.image.id : null;
+	var camId = (loading.image.ptz && loading.image.isLive && !IsVirtualPtzCamera(loading.cam)) ? loading.image.id : null;
 	if (lastJoystickValue && lastJoystickCamId && lastJoystickCamId !== camId)
 	{
 		// The current camera changed while the previous camera was still moving.  Stop the previous camera before doing anything else.
@@ -9554,7 +10002,11 @@ function PTZ_Joystick_ProcessPendingInput()
 	var input = joystickPendingInput;
 	joystickPendingInput = null;
 	if (!camId)
+	{
+		if (joystickDebugToast)
+			TranslateJoystickInputsIntoBitmask(0, 0, 0, 0); // Closes the toast
 		return;
+	}
 	var jsVal = TranslateJoystickInputsIntoBitmask(input.x, input.y, input.zin, input.zout);
 	if (jsVal !== lastJoystickValue || (camId !== lastJoystickCamId && jsVal !== 0))
 		PTZ_Joystick_SendCommand(camId, jsVal, input);
@@ -10631,8 +11083,11 @@ function ClipTimeline()
 					var uniqueId = loadingImg.uniqueId;
 					var startTime = performance.now();
 					this.seekPreviewLoading = true;
+					var wasLive = videoPlayer.Loading().image.isLive;
 					videoPlayer.Loading().image.isLive = false;
 					videoPlayer.Loading().image.timelineStart = Math.floor(requestMs);
+					if (wasLive)
+						ptzButtons.UpdatePtzControlDisplayState(); // PTZ controls work with live video but not with recorded timeline video.
 
 					videoOverlayHelper.ShowLoadingOverlay(true, true);
 					DownloadToDataUri(seekImgUrl)
@@ -12783,6 +13238,8 @@ function SeekBar()
 				qualityArgs = "&w=" + sizeToRequest.w + "&h=" + sizeToRequest.h + "&q=50&stream=0&decode=-1";
 			var url = RemoveUrlParameters(videoPlayer.GetLastSnapshotUrl(), "time", "w", "h", "q", "stream", "decode");
 			url += "&time=" + msec + qualityArgs;
+			if (loadingImg.isVirtualPtzRecording())
+				url += "&nc=" + Date.now(); // The view may have been steered since the browser cached this image.
 			seekhint_img.attr('src', url);
 		}
 	}
@@ -15878,6 +16335,8 @@ function ClipThumbnailVideoPreview_BruteForce()
 		var timeWaited = perfNow - lastThumbLoadTime;
 		var waitTime = PreviewSpeedToDelayMs(parseInt(settings.ui3_clip_preview_speed));
 		var timeToWait = Clamp(waitTime - timeWaited, 0, 1000);
+		if (ptzButtons.IsSteeringRecording())
+			timeToWait = Math.max(timeToWait, 250); // Loading frames from another clip would cause Blue Iris to misdirect the PTZ stop command.
 		if (timeToWait > 0)
 		{
 			clearTimeout(thumbVideoTimeout);
@@ -15909,7 +16368,9 @@ function ClipThumbnailVideoPreview_BruteForce()
 		clipThumbPlaybackActive = true;
 		var clipPreviewNumFrames = self.GetClipPreviewNumFrames();
 		var timeValue = ((frameNum % clipPreviewNumFrames) / clipPreviewNumFrames) * duration;
-		var thumbPath = currentServer.remoteBaseURL + "file/clips/@" + clipData.recId + '?time=' + timeValue + "&cache=1&h=" + expectedHeight + currentServer.GetAPISessionArg("&");
+		// If this is a recording that is currently being steered with PTZ commands, the preview must use the same fisheye view as the video player, or else Blue Iris would reset the view.
+		var warpArg = ptzButtons.GetWarpArgForClipPreview(clipData);
+		var thumbPath = currentServer.remoteBaseURL + "file/clips/@" + clipData.recId + '?time=' + timeValue + (warpArg ? (warpArg + "&nc=" + Date.now()) : "&cache=1") + "&h=" + expectedHeight + currentServer.GetAPISessionArg("&");
 		var thumbLabel = camName + " " + GetTimeStr(new Date(clipData.displayDate.getTime() + timeValue));
 		bigThumbHelper.Show($clip, $clip, thumbLabel, thumbPath, expectedWidth, expectedHeight, function ($img, userContext, success)
 		{
@@ -17391,6 +17852,7 @@ function SessionManager()
 			$("#ptzControlsBox").show();
 		else
 			$("#ptzControlsBox").hide();
+		ptzPanel.Update();
 
 		if (permission_audio)
 			$("#volumeBar").removeClass("audioNoPermission");
@@ -19014,6 +19476,7 @@ function VideoPlayerController()
 		cli.timelineStart = timelineArgs.timelineMs;
 		cli.timelineJump = timelineArgs.timelineJump;
 		cli.ptz = clc.ptz;
+		cli.warpx = null;
 		cli.audio = clc.audio;
 		cli.msec = -1;
 		cli.isGroup = clc.group ? true : false;
@@ -19098,7 +19561,8 @@ function VideoPlayerController()
 			videoDecodeErrorNotice.NotifyVideoSourceLoading(cli.uniqueId);
 			cli.isLive = false;
 			cli.timelineStart = false;
-			cli.ptz = false;
+			cli.warpx = GetWarpxForRecording(cam, clipData);
+			cli.ptz = cli.warpx !== null;
 			cli.audio = clipData.audio || (!clipData.isClip && cli.audio); // Alerts never have the audio flag set.
 			cli.msec = parseInt(clipData.msec);
 			cli.isGroup = false;
@@ -19113,6 +19577,7 @@ function VideoPlayerController()
 				$("#clipFlagButton").removeClass("flagged");
 			seekBar.drawSeekbarAtPercent(0);
 			seekBar.resetSeekHintImg();
+			ptzButtons.UpdatePtzControlDisplayState();
 
 			videoOverlayHelper.ShowLoadingOverlay(true);
 			if (playerModule)
@@ -19124,6 +19589,37 @@ function VideoPlayerController()
 			toaster.Error("Could not find camera " + htmlEncode(clipData.camera) + " associated with clip.");
 
 		fullScreenModeController.updateFullScreenButtonState();
+	}
+	/**
+	 * Returns the fisheye view mode to request when playing the specified recording, or null if the recording should be played without dewarping.
+	 * Dewarping is only requested if the user is able to steer the view, because otherwise the raw image is the only way to see everything that was recorded.
+	 * @param {Object} cam Camera object from the camera list.
+	 * @param {ClipData} clipData The clip or alert.
+	 */
+	var GetWarpxForRecording = function (cam, clipData)
+	{
+		if (IsSteerableFisheyeMode(cam.fisheye) && !clipData.isSnapshot && sessionManager.HasPermission_Ptz() && GetUi3FeatureEnabled("ptzControls"))
+			return cam.fisheye;
+		return null;
+	}
+	/**
+	 * If a clip or alert is currently open, reevaluates whether it should be dewarped and reloads the video if necessary.  Call this if the user gains or loses the ability to use PTZ controls.
+	 */
+	this.RefreshRecordingWarpMode = function ()
+	{
+		if (!currentlyLoadingImage.id || currentlyLoadingImage.isLive || currentlyLoadingImage.isTimeline())
+			return;
+		var clipData = clipLoader.GetClipFromId(currentlyLoadingImage.uniqueId);
+		if (!clipData)
+			return;
+		var warpx = GetWarpxForRecording(currentlyLoadingCamera, clipData);
+		if (warpx === currentlyLoadingImage.warpx)
+			return;
+		currentlyLoadingImage.warpx = warpx;
+		currentlyLoadingImage.ptz = warpx !== null;
+		seekBar.resetSeekHintImg();
+		ptzButtons.UpdatePtzControlDisplayState();
+		self.RefreshVideoStream();
 	}
 	this.TimelineJump = function (direction)
 	{
@@ -19626,6 +20122,33 @@ function VideoPlayerController()
 		return out;
 	}
 }
+/**
+ * Fisheye view modes, as found in the "fisheye" property of cameras in the camera list and as accepted by the "warpx" URL argument for recordings.  Introduced in Blue Iris 6.1.9.4.
+ */
+var FisheyeMode = {
+	Regional: 0
+	, Raw: -1
+	, Panoramic: -2
+	, Hemispheric: -3
+	, VirtualPtz: -4
+	, AutoPtz: -5 // Virtual PTZ which automatically follows motion
+};
+/**
+ * Returns true if the given fisheye view mode allows the view to be steered using PTZ commands.
+ * @param {Number} mode The "fisheye" property of a camera, which is undefined if the camera does not have fisheye dewarping enabled.
+ */
+function IsSteerableFisheyeMode(mode)
+{
+	return mode === FisheyeMode.Regional || mode === FisheyeMode.Panoramic || mode === FisheyeMode.VirtualPtz || mode === FisheyeMode.AutoPtz;
+}
+/**
+ * Returns true if the given camera is a fisheye camera with PTZ functions that are emulated by Blue Iris.
+ * @param {Object} cam Camera object from the camera list.
+ */
+function IsVirtualPtzCamera(cam)
+{
+	return !!(cam && cam.ptz && !cam.group && IsSteerableFisheyeMode(cam.fisheye));
+}
 function BICameraData()
 {
 	var self = this;
@@ -19664,8 +20187,10 @@ function BICameraData()
 	this.timelineStart = false;
 	/** If 1, playback should seek to the next clip.  If -1, playback should seek to the previous clip. */
 	this.timelineJump = 0;
-	/** True if this image provider supports PTZ controls. */
+	/** True if this image provider supports PTZ controls.  Use [canPtz] to learn if the video can be controlled right now. */
 	this.ptz = false;
+	/** For recordings from a fisheye camera, this is the fisheye view mode (see FisheyeMode) to request from Blue Iris so that the recording is dewarped and can be steered with PTZ commands.  Otherwise null. */
+	this.warpx = null;
 	/** True if this image provider supports audio. */
 	this.audio = false;
 	/** Millisecond duration of clips/alerts.  Ignore this if isLive is set. */
@@ -19705,6 +20230,7 @@ function BICameraData()
 		self.timelineStart = other.timelineStart;
 		self.timelineJump = other.timelineJump;
 		self.ptz = other.ptz;
+		self.warpx = other.warpx;
 		self.audio = other.audio;
 		self.msec = other.msec;
 		self.isGroup = other.isGroup;
@@ -19715,6 +20241,21 @@ function BICameraData()
 	this.isTimeline = function ()
 	{
 		return typeof self.timelineStart === "number";
+	}
+	/** Returns true if this is a clip or alert from a fisheye camera which is being dewarped by Blue Iris such that the view can be steered with PTZ commands. */
+	this.isVirtualPtzRecording = function ()
+	{
+		return self.warpx !== null && !self.isLive && !self.isTimeline();
+	}
+	/** Returns true if PTZ commands can be used to control this video.  Blue Iris does not support PTZ control of recorded timeline video. */
+	this.canPtz = function ()
+	{
+		return !!self.ptz && (self.isLive || self.isVirtualPtzRecording());
+	}
+	/** Returns the URL argument that must be included in every request for frames of this clip or alert, or empty string if the argument is not applicable.  If a frame is requested without this argument, Blue Iris returns the raw fisheye image and may forget where the view was steered to. */
+	this.getWarpArg = function ()
+	{
+		return self.isVirtualPtzRecording() ? ("&warpx=" + self.warpx) : "";
 	}
 	/** Returns true if this video source is compatible with dynamic layout, and dynamic layout is enabled.  Always false if it is a clip. */
 	this.isDynamicLayoutCompatibleAndEnabled = function ()
@@ -20442,7 +20983,7 @@ function JpegVideoModule()
 		else if (loading.isLive)
 			lastSnapshotUrl = currentServer.remoteBaseURL + "image/" + loading.path + '?nc=' + timeValue.dropDecimalsStr() + currentServer.GetAPISessionArg("&", true);
 		else
-			lastSnapshotUrl = currentServer.remoteBaseURL + "file/clips/" + loading.path + '?time=' + timeValue.dropDecimalsStr() + currentServer.GetAPISessionArg("&", true) + overlayArgs + playbackControls.GetSpeedBasedSubstreamArgument();
+			lastSnapshotUrl = currentServer.remoteBaseURL + "file/clips/" + loading.path + '?time=' + timeValue.dropDecimalsStr() + currentServer.GetAPISessionArg("&", true) + loading.getWarpArg() + overlayArgs + playbackControls.GetSpeedBasedSubstreamArgument();
 		var imgSrcPath = lastSnapshotFullUrl = lastSnapshotUrl + qualityArg + groupArgs;
 
 		if (imageLoadingState.loadedUrl == imgSrcPath)
@@ -21004,7 +21545,7 @@ function FetchH264VideoModule()
 			}
 			speed = Math.round(speed);
 			fetchOptions.timestampScale = speed / 100;
-			videoUrl = currentServer.remoteBaseURL + "file/clips/" + path + currentServer.GetAPISessionArg("?", true) + posArg + "&speed=" + speed + audioArg + profileArgs + "&extend=2" + offsetArg + overlayArgs + playbackControls.GetSpeedBasedSubstreamArgument();
+			videoUrl = currentServer.remoteBaseURL + "file/clips/" + path + currentServer.GetAPISessionArg("?", true) + posArg + "&speed=" + speed + audioArg + profileArgs + "&extend=2" + offsetArg + loading.getWarpArg() + overlayArgs + playbackControls.GetSpeedBasedSubstreamArgument();
 		}
 		CancelDecodeErrorCheck();
 		var d2wMatch = videoUrl.match(/[?&]d2w=(\d)/);
@@ -21181,7 +21722,7 @@ function FetchH264VideoModule()
 		else if (loading.isTimeline())
 			return currentServer.remoteBaseURL + "time/" + loading.path + '?jpeg&isolate&pos=' + videoPlayer.lastFrameUtc.dropDecimalsStr() + groupArgs + currentServer.GetAPISessionArg("&", true) + sizeQualityArgs + clipOverlayCfg.GetUrlArgs("*ui3_timeline_pseudocam");
 		else
-			return currentServer.remoteBaseURL + "file/clips/" + loading.path + '?time=' + self.GetClipPlaybackPositionMs() + currentServer.GetAPISessionArg("&", true) + sizeQualityArgs + clipOverlayCfg.GetUrlArgs(loading.id);
+			return currentServer.remoteBaseURL + "file/clips/" + loading.path + '?time=' + self.GetClipPlaybackPositionMs() + currentServer.GetAPISessionArg("&", true) + sizeQualityArgs + loading.getWarpArg() + clipOverlayCfg.GetUrlArgs(loading.id);
 	}
 	this.GetLastSnapshotFullUrl = function ()
 	{
@@ -36648,8 +37189,26 @@ function BI_Hotkey_PtzFocusNear_Up() { ptzButtons.vue().hotkeyState.fnear = 0; }
 function BI_Hotkey_PtzPreset(presetNum)
 {
 	var loading = videoPlayer.Loading();
-	if (loading.image.ptz && loading.image.isLive)
+	if (loading.image.canPtz())
 		ptzButtons.vue().enqueuePtzAction(loading.image.id, 100 + parseInt(presetNum));
+}
+/**
+ * Returns true if the given hotkey is a PTZ hotkey that should be ignored because the same key is also bound to a non-PTZ function.
+ * With the default hotkeys, the arrow keys and others are bound to both PTZ and clip navigation.  This was never a conflict until PTZ controls became available for recordings of fisheye cameras, so for recordings, the non-PTZ function has priority.
+ * @param {Object} s Object from the defaultSettings array defining the hotkey.
+ * @param {String} val The current key binding.
+ */
+function IsPtzHotkeyOverridden(s, val)
+{
+	if (s.key.indexOf("ui3_hotkey_ptz") !== 0 || !videoPlayer.Loading().image.isVirtualPtzRecording())
+		return false;
+	for (var i = 0; i < defaultSettings.length; i++)
+	{
+		var other = defaultSettings[i];
+		if (other.hotkey && typeof other.actionDown === "function" && other.key.indexOf("ui3_hotkey_ptz") !== 0 && settings.getItem(other.key) === val)
+			return true;
+	}
+	return false;
 }
 var suppress_Hotkey_Propagation = null;
 function BI_Suppress_Hotkey_Propagation_For_Next_Tick()
@@ -36729,7 +37288,8 @@ function BI_Hotkeys()
 						if ((e.ctrlKey ? "1" : "0") == parts[0]
 							&& (e.altKey ? "1" : "0") == parts[1]
 							&& (e.shiftKey ? "1" : "0") == parts[2]
-							&& (charCode == parts[3]))
+							&& (charCode == parts[3])
+							&& !IsPtzHotkeyOverridden(s, val))
 						{
 							currentlyDownKeys[charCode].push(s);
 							s.actionDown();
