@@ -774,6 +774,7 @@ body, #layouttop, #layoutleft, #layoutptz, #layoutbody, #layoutbottom, .unselect
 	visibility: visible;
 }
 
+.tabTimeline #layoutptz.ptzTimelineSupported #ptzNotSupportedNotice,
 .tabTimeline #layoutptz.ptzCollapsed #ptzNotSupportedNotice
 {
 	display: none;

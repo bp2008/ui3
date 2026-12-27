@@ -5338,7 +5338,7 @@ function PtzPanel()
 	{
 		var loading = videoPlayer.Loading();
 		return loading.image.isVirtualPtzRecording()
-			|| ((loading.image.isLive || loading.image.isTimeline()) && IsVirtualPtzCamera(loading.cam));
+			|| ((loading.image.isLive || loading.image.isTimeline()) && IsVirtualPtzCamera(loading.cam)); // Older Blue Iris versions can't steer timeline video, but the panel must not disappear when seeking away from live.
 	}
 	var GetDesiredPlacement = function (portrait)
 	{
@@ -5363,8 +5363,10 @@ function PtzPanel()
 	}
 	var UpdateNotice = function ()
 	{
-		// The notice occupies space in the layout even while it is invisible, so that it does not cause the timeline to move while the user is dragging it.
-		$panel.toggleClass("ptzNotSupported", !!videoPlayer && videoPlayer.Loading().image.isTimeline());
+		// The notice is only needed for older Blue Iris versions.
+		// It occupies space in the layout even while it is invisible, so that it does not cause the timeline to move while the user is dragging it.
+		$panel.toggleClass("ptzTimelineSupported", IsTimelinePtzSupported());
+		$panel.toggleClass("ptzNotSupported", !!videoPlayer && videoPlayer.Loading().image.isTimeline() && !videoPlayer.Loading().image.canPtz());
 	}
 	/** Moves the PTZ controls to the appropriate container.  To be called only by resized(), before it measures anything. */
 	this.BeginLayout = function (portrait)
@@ -7879,7 +7881,7 @@ function PtzButtons()
 	 * Returns an object describing the video that PTZ commands should be applied to, or null if the current video can't be controlled.
 	 * { key, cameraId, recording }
 	 * [key] uniquely identifies the target.
-	 * [recording] is null for live video, otherwise it is an object describing the recording.
+	 * [recording] is null for live video, otherwise it is an object describing the clip, alert, or recorded timeline video.
 	 */
 	this.GetPtzTarget = function ()
 	{
@@ -7891,7 +7893,7 @@ function PtzButtons()
 		return {
 			key: "recording:" + image.uniqueId
 			, cameraId: image.id
-			, recording: { path: image.path, uniqueId: image.uniqueId, warpArg: image.getWarpArg() }
+			, recording: { path: image.path, uniqueId: image.uniqueId, warpArg: image.getWarpArg(), isTimeline: image.isTimeline() }
 		};
 	}
 	var IsCurrentPtzTarget = function (target)
@@ -7925,19 +7927,47 @@ function PtzButtons()
 	 * The command does not include any identifier for the recording.  Blue Iris applies the command to whichever video of that camera was most recently requested by this session.
 	 * That could be a different clip which was only opened to show a preview in the clip list, in which case the command claims to be successful but the user sees nothing happen.
 	 * Therefore we must request a (tiny) frame from the correct recording before each command.
+	 *
+	 * Blue Iris 6.1.9.6 introduced the same ability for the timeline of a single camera.  Since that version, all clips and timeline video of a camera share one view position which is separate from the live view.
+	 * Commands are applied to the shared position if the "warpx" argument was in the most recent request for recorded video of that camera, otherwise they are applied to the live view.
 	 */
 	var BindPtzToRecording = function (target, callback)
 	{
-		var url = currentServer.remoteBaseURL + "file/clips/" + target.recording.path
-			+ "?time=" + videoPlayer.GetClipPlaybackPositionMs()
-			+ "&w=64&q=10&decode=-1" + target.recording.warpArg
-			+ "&nc=" + Date.now() + currentServer.GetAPISessionArg("&", true);
+		var url;
+		if (target.recording.isTimeline)
+			url = GetEmptyTimelineFrameUrl(target.cameraId) + target.recording.warpArg;
+		else
+			url = currentServer.remoteBaseURL + "file/clips/" + target.recording.path
+				+ "?time=" + videoPlayer.GetClipPlaybackPositionMs()
+				+ "&w=64&q=10&decode=-1" + target.recording.warpArg
+				+ "&nc=" + Date.now() + currentServer.GetAPISessionArg("&", true);
+		RequestAndDiscardImage(url, callback);
+	}
+	/**
+	 * Returns a URL that affects which video Blue Iris will apply PTZ commands to, without disturbing the current timeline stream ("isolate").
+	 * The requested position is in 1970, where there is no video, because Blue Iris responds much faster if it does not need to decode a frame.
+	 */
+	var GetEmptyTimelineFrameUrl = function (cameraId)
+	{
+		return currentServer.remoteBaseURL + "time/" + cameraId + "?jpeg&isolate&pos=1000&w=64&q=10&nc=" + Date.now() + currentServer.GetAPISessionArg("&", true);
+	}
+	var RequestAndDiscardImage = function (url, callback)
+	{
 		DownloadToDataUri(url).then(function (result)
 		{
 			if (result.dataUri.substr(0, 5) === "blob:")
 				URL.revokeObjectURL(result.dataUri);
 			callback();
 		}, function () { callback(); });
+	}
+	/**
+	 * Stops Blue Iris from applying PTZ commands to a recording that was previously open from the same fisheye camera.
+	 * Opening a live H.264 stream has the same effect, but the live jpeg requests made by the jpeg player do not.  Without this, saving a preset could save the position of the recording.
+	 * Note that Blue Iris rejects PTZ commands for the live view of a fisheye camera if this session does not have an H.264 stream of it.
+	 */
+	var BindPtzToLive = function (cameraId)
+	{
+		RequestAndDiscardImage(GetEmptyTimelineFrameUrl(cameraId) + "&warpx=" + FisheyeMode.Raw, function () { });
 	}
 	/**
 	 * Sends a PTZ command to a recording, retrying a few times if Blue Iris does not accept it.
@@ -7991,6 +8021,7 @@ function PtzButtons()
 	}
 	/**
 	 * While a recording is paused, the player does not receive any new video frames.  This object loads new frames so the user can see the effect of their PTZ commands.
+	 * This is also required for the view to move, because Blue Iris only moves the view of a recording when it produces a frame.
 	 */
 	var pausedViewRefresher = new (function ()
 	{
@@ -8013,7 +8044,35 @@ function PtzButtons()
 		var IsPausedRecording = function ()
 		{
 			return videoPlayer.Loading().image.canPtz() && !videoPlayer.Loading().image.isLive
-				&& videoPlayer.Playback_IsPaused() && !playbackControls.IsSeekbarDragging() && !documentIsHidden();
+				&& videoPlayer.Playback_IsPaused() && !playbackControls.IsSeekbarDragging() && !clipTimeline.isBeingDragged() && !documentIsHidden();
+		}
+		/** Returns the current position in the format that must be used to request a frame. */
+		var GetPositionMs = function ()
+		{
+			return videoPlayer.Loading().image.isTimeline() ? Math.floor(videoPlayer.lastFrameUtc) : videoPlayer.GetClipPlaybackPositionMs();
+		}
+		/** Downloads a frame.  Timeline frames are requested as part of this UI3 instance's timeline session, because Blue Iris does not move the view when producing an "isolate" frame. */
+		var DownloadFrame = function (timeMs, sizeQualityArgs)
+		{
+			sizeQualityArgs += "&nc=" + Date.now();
+			var url = RemoveUrlParameters(videoPlayer.GetLastSnapshotUrl(), "time", "pos", "isolate", "w", "h", "q", "stream", "decode");
+			if (!videoPlayer.Loading().image.isTimeline())
+				return DownloadToDataUri(url + "&time=" + timeMs + sizeQualityArgs);
+			return new Promise(function (resolve, reject)
+			{
+				timelineSync.run(null, function ()
+				{
+					if (!IsPausedRecording())
+					{
+						timelineSync.unlock();
+						reject("Video is no longer paused.");
+						return;
+					}
+					DownloadToDataUri(url + "&speed=0&pos=" + timeMs + "&opaque=" + ui3InstanceId + sizeQualityArgs)
+						.finally(function () { timelineSync.unlock(); })
+						.then(resolve, reject);
+				});
+			});
 		}
 		/**
 		 * @param {Number} lastSizeBytes Size in bytes of the previous frame. Once the view stops moving, all frames are identical.
@@ -8025,18 +8084,16 @@ function PtzButtons()
 				return;
 			var image = videoPlayer.Loading().image;
 			var uniqueId = image.uniqueId;
-			var timeMs = videoPlayer.GetClipPlaybackPositionMs();
+			var timeMs = GetPositionMs();
 			var isMoving = self.vue().isMotorRunning;
 			var isFinal = !isMoving && settleFrames <= 0;
 			var sizeToRequest = imageRenderer.GetSizeToRequest(image, genericQualityHelper.GetCurrentProfile());
 			if (!isFinal)
 				sizeToRequest.ApplyBoundingBox(new ui3Rect(640, 640)); // A smaller image is loaded while the view is changing, for better responsiveness.
-			var url = RemoveUrlParameters(videoPlayer.GetLastSnapshotUrl(), "time", "w", "h", "q", "stream", "decode")
-				+ "&time=" + timeMs + "&w=" + sizeToRequest.w + "&h=" + sizeToRequest.h + "&q=" + (isFinal ? 75 : 50) + "&nc=" + Date.now();
 			var startTime = performance.now();
-			DownloadToDataUri(url).then(function (result)
+			DownloadFrame(timeMs, "&w=" + sizeToRequest.w + "&h=" + sizeToRequest.h + "&q=" + (isFinal ? 75 : 50)).then(function (result)
 			{
-				var stillValid = IsPausedRecording() && videoPlayer.Loading().image.uniqueId === uniqueId && videoPlayer.GetClipPlaybackPositionMs() === timeMs;
+				var stillValid = IsPausedRecording() && videoPlayer.Loading().image.uniqueId === uniqueId && GetPositionMs() === timeMs;
 				if (stillValid)
 					jpegPreviewModule.RenderDataURI(startTime, uniqueId, result.dataUri, videoPlayer.lastFrameUtc);
 				else if (result.dataUri.substr(0, 5) === "blob:")
@@ -8293,6 +8350,8 @@ function PtzButtons()
 			BI_CustomEvent.AddListener("OpenVideo", function (loading)
 			{
 				ptzButtonsVue.currentPtzVideoKey = !loading.canPtz() ? "" : (loading.isLive ? "live" : ("recording:" + loading.uniqueId));
+				if (loading.isLive && loading.warpx !== null && videoPlayer.CurrentPlayerModuleName() === "jpeg")
+					BindPtzToLive(loading.id);
 			});
 			BI_CustomEvent.AddListener("VisibilityChanged", this.onVisibilityChanged);
 			BI_CustomEvent.AddListener("FinishedLoading", this.ptzChangeRespond);
@@ -11087,7 +11146,8 @@ function ClipTimeline()
 					videoPlayer.Loading().image.isLive = false;
 					videoPlayer.Loading().image.timelineStart = Math.floor(requestMs);
 					if (wasLive)
-						ptzButtons.UpdatePtzControlDisplayState(); // PTZ controls work with live video but not with recorded timeline video.
+						ptzButtons.UpdatePtzControlDisplayState(); // PTZ controls work with live video, but only fisheye cameras support PTZ in recorded timeline video.
+					seekImgUrl += loadingImg.getWarpArg(); // Must happen after isLive and timelineStart are assigned.
 
 					videoOverlayHelper.ShowLoadingOverlay(true, true);
 					DownloadToDataUri(seekImgUrl)
@@ -11653,6 +11713,11 @@ function ClipTimeline()
 	this.timelineDidPauseVideo = function ()
 	{
 		return timeline && timeline.timelineDidPauseVideo;
+	}
+	/** Returns true if the user is currently moving the timeline. */
+	this.isBeingDragged = function ()
+	{
+		return !!timeline && (timeline.dragState.isDragging || timeline.wheelPanState.isActive);
 	}
 	this.BoundsCheckTimelineMs = function (timelineMs)
 	{
@@ -19476,7 +19541,7 @@ function VideoPlayerController()
 		cli.timelineStart = timelineArgs.timelineMs;
 		cli.timelineJump = timelineArgs.timelineJump;
 		cli.ptz = clc.ptz;
-		cli.warpx = null;
+		cli.warpx = GetWarpxForTimeline(clc);
 		cli.audio = clc.audio;
 		cli.msec = -1;
 		cli.isGroup = clc.group ? true : false;
@@ -19603,12 +19668,33 @@ function VideoPlayerController()
 		return null;
 	}
 	/**
-	 * If a clip or alert is currently open, reevaluates whether it should be dewarped and reloads the video if necessary.  Call this if the user gains or loses the ability to use PTZ controls.
+	 * Returns the fisheye view mode to request when playing recorded timeline video of the specified camera, or null if it should be played without dewarping.
+	 * @param {Object} cam Camera object from the camera list.
+	 */
+	var GetWarpxForTimeline = function (cam)
+	{
+		if (IsTimelinePtzSupported() && IsVirtualPtzCamera(cam) && sessionManager.HasPermission_Ptz() && GetUi3FeatureEnabled("ptzControls"))
+			return cam.fisheye;
+		return null;
+	}
+	/**
+	 * Reevaluates whether the current recording should be dewarped and reloads the video if necessary.  Call this if the user gains or loses the ability to use PTZ controls.
 	 */
 	this.RefreshRecordingWarpMode = function ()
 	{
-		if (!currentlyLoadingImage.id || currentlyLoadingImage.isLive || currentlyLoadingImage.isTimeline())
+		if (!currentlyLoadingImage.id)
 			return;
+		if (currentlyLoadingImage.isLive || currentlyLoadingImage.isTimeline())
+		{
+			var timelineWarpx = GetWarpxForTimeline(currentlyLoadingCamera);
+			if (timelineWarpx === currentlyLoadingImage.warpx)
+				return;
+			currentlyLoadingImage.warpx = timelineWarpx;
+			ptzButtons.UpdatePtzControlDisplayState();
+			if (currentlyLoadingImage.isTimeline())
+				self.RefreshVideoStream();
+			return;
+		}
 		var clipData = clipLoader.GetClipFromId(currentlyLoadingImage.uniqueId);
 		if (!clipData)
 			return;
@@ -20149,6 +20235,13 @@ function IsVirtualPtzCamera(cam)
 {
 	return !!(cam && cam.ptz && !cam.group && IsSteerableFisheyeMode(cam.fisheye));
 }
+/**
+ * Returns true if Blue Iris is able to dewarp and steer recorded timeline video from a fisheye camera.
+ */
+function IsTimelinePtzSupported()
+{
+	return MinBiVersion("6.1.9.6");
+}
 function BICameraData()
 {
 	var self = this;
@@ -20189,7 +20282,10 @@ function BICameraData()
 	this.timelineJump = 0;
 	/** True if this image provider supports PTZ controls.  Use [canPtz] to learn if the video can be controlled right now. */
 	this.ptz = false;
-	/** For recordings from a fisheye camera, this is the fisheye view mode (see FisheyeMode) to request from Blue Iris so that the recording is dewarped and can be steered with PTZ commands.  Otherwise null. */
+	/**
+	 * For recordings from a fisheye camera, this is the fisheye view mode (see FisheyeMode) to request from Blue Iris so that the recording is dewarped and can be steered with PTZ commands.  Otherwise null.
+	 * For live video, this is the mode that will be used if the user seeks to recorded timeline video.
+	 */
 	this.warpx = null;
 	/** True if this image provider supports audio. */
 	this.audio = false;
@@ -20242,17 +20338,17 @@ function BICameraData()
 	{
 		return typeof self.timelineStart === "number";
 	}
-	/** Returns true if this is a clip or alert from a fisheye camera which is being dewarped by Blue Iris such that the view can be steered with PTZ commands. */
+	/** Returns true if this is a clip, alert, or recorded timeline video from a fisheye camera which is being dewarped by Blue Iris such that the view can be steered with PTZ commands. */
 	this.isVirtualPtzRecording = function ()
 	{
-		return self.warpx !== null && !self.isLive && !self.isTimeline();
+		return self.warpx !== null && !self.isLive;
 	}
-	/** Returns true if PTZ commands can be used to control this video.  Blue Iris does not support PTZ control of recorded timeline video. */
+	/** Returns true if PTZ commands can be used to control this video.  Recorded video can only be controlled if it is from a fisheye camera. */
 	this.canPtz = function ()
 	{
 		return !!self.ptz && (self.isLive || self.isVirtualPtzRecording());
 	}
-	/** Returns the URL argument that must be included in every request for frames of this clip or alert, or empty string if the argument is not applicable.  If a frame is requested without this argument, Blue Iris returns the raw fisheye image and may forget where the view was steered to. */
+	/** Returns the URL argument that must be included in every request for frames of this recording, or empty string if the argument is not applicable.  If a frame is requested without this argument, Blue Iris returns the raw fisheye image and may forget where the view was steered to. */
 	this.getWarpArg = function ()
 	{
 		return self.isVirtualPtzRecording() ? ("&warpx=" + self.warpx) : "";
@@ -20979,7 +21075,7 @@ function JpegVideoModule()
 
 		// We force the session arg into all image requests because we don't need them to be cached and we want copied URLs to work without forcing login.
 		if (loading.isTimeline())
-			lastSnapshotUrl = currentServer.remoteBaseURL + "time/" + loading.path + '?jpeg' + timelineSpeedArg + timelinePosArg + currentServer.GetAPISessionArg("&", true) + '&opaque=' + ui3InstanceId + overlayArgs + playbackControls.GetSpeedBasedSubstreamArgument();
+			lastSnapshotUrl = currentServer.remoteBaseURL + "time/" + loading.path + '?jpeg' + timelineSpeedArg + timelinePosArg + currentServer.GetAPISessionArg("&", true) + '&opaque=' + ui3InstanceId + loading.getWarpArg() + overlayArgs + playbackControls.GetSpeedBasedSubstreamArgument();
 		else if (loading.isLive)
 			lastSnapshotUrl = currentServer.remoteBaseURL + "image/" + loading.path + '?nc=' + timeValue.dropDecimalsStr() + currentServer.GetAPISessionArg("&", true);
 		else
@@ -21450,7 +21546,7 @@ function FetchH264VideoModule()
 			var speedArg = "&speed=" + Math.round(speed);
 			var skipDeadAirArg = playbackControls.GetSkipDeadAirArg();
 			overlayArgs = clipOverlayCfg.GetUrlArgs("*ui3_timeline_pseudocam");
-			videoUrl = currentServer.remoteBaseURL + "time/" + loading.path + currentServer.GetAPISessionArg("?", true) + '&opaque=' + ui3InstanceId + '&pos=' + Math.floor(loading.timelineStart) + jumpArg + audioArg + profileArgs + groupArgs + speedArg + skipDeadAirArg + "&extend=2" + overlayArgs + playbackControls.GetSpeedBasedSubstreamArgument();
+			videoUrl = currentServer.remoteBaseURL + "time/" + loading.path + currentServer.GetAPISessionArg("?", true) + '&opaque=' + ui3InstanceId + '&pos=' + Math.floor(loading.timelineStart) + jumpArg + audioArg + profileArgs + groupArgs + speedArg + skipDeadAirArg + "&extend=2" + loading.getWarpArg() + overlayArgs + playbackControls.GetSpeedBasedSubstreamArgument();
 		}
 		else if (loading.isLive)
 		{
@@ -21720,7 +21816,7 @@ function FetchH264VideoModule()
 		if (loading.isLive)
 			return currentServer.remoteBaseURL + "image/" + loading.path + '?time=' + Date.now() + groupArgs + currentServer.GetAPISessionArg("&", true) + sizeQualityArgs;
 		else if (loading.isTimeline())
-			return currentServer.remoteBaseURL + "time/" + loading.path + '?jpeg&isolate&pos=' + videoPlayer.lastFrameUtc.dropDecimalsStr() + groupArgs + currentServer.GetAPISessionArg("&", true) + sizeQualityArgs + clipOverlayCfg.GetUrlArgs("*ui3_timeline_pseudocam");
+			return currentServer.remoteBaseURL + "time/" + loading.path + '?jpeg&isolate&pos=' + videoPlayer.lastFrameUtc.dropDecimalsStr() + groupArgs + currentServer.GetAPISessionArg("&", true) + sizeQualityArgs + loading.getWarpArg() + clipOverlayCfg.GetUrlArgs("*ui3_timeline_pseudocam");
 		else
 			return currentServer.remoteBaseURL + "file/clips/" + loading.path + '?time=' + self.GetClipPlaybackPositionMs() + currentServer.GetAPISessionArg("&", true) + sizeQualityArgs + loading.getWarpArg() + clipOverlayCfg.GetUrlArgs(loading.id);
 	}
